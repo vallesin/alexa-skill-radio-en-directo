@@ -1,0 +1,9 @@
+name = "mi-skill-radio"
+main = "index.js"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# ID(s) de tu skill de Alexa, separados por coma (consola de Alexa -> tu skill -> Endpoint -> "Your Skill ID").
+# Si Alexa manda otro distinto, el Worker responde 403: míralo en el JSON de entrada de la pestaña Test.
+SKILL_ID = "amzn1.ask.skill.REEMPLAZA-POR-EL-ID-DE-TU-SKILL"

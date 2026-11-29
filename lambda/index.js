@@ -1,7 +1,7 @@
 "use strict";
 
 // Skill de Alexa para "La Guarida de Loba" (https://laguaridadeloba.radio12345.com/).
-// Sin dependencias externas: usa el `fetch` nativo de Node.js 20.x en Lambda.
+// Sin dependencias externas: usa `fetch` si existe (Node 18+) o el módulo `https` si no.
 // La radio emite de forma intermitente y la URL del stream cambia en cada carga de la
 // home, así que en cada invocación se relee la home para saber si está emitiendo.
 
@@ -20,7 +20,30 @@ const LIVE_STREAM_TOKEN = "guarida-de-loba-live";
 // de reproducción simplemente se reintenta un par de veces con una URL fresca.
 const MAX_PLAYBACK_RETRIES = 2;
 
+// Alternativa para Node.js sin `fetch` nativo (p. ej. Alexa-hosted con Node 16).
+function httpsGetText(url, timeoutMs, redirectsLeft = 3) {
+  const https = require("https");
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { timeout: timeoutMs }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
+        res.resume();
+        resolve(httpsGetText(new URL(res.headers.location, url).toString(), timeoutMs, redirectsLeft - 1));
+        return;
+      }
+      res.setEncoding("utf8");
+      let body = "";
+      res.on("data", (chunk) => (body += chunk));
+      res.on("end", () => resolve({ text: async () => body }));
+    });
+    req.on("timeout", () => req.destroy(new Error("tiempo de espera agotado")));
+    req.on("error", reject);
+  });
+}
+
 async function fetchWithTimeout(url, timeoutMs) {
+  if (typeof fetch !== "function") {
+    return httpsGetText(url, timeoutMs);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

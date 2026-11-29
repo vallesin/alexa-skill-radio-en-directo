@@ -11,6 +11,10 @@ cuyo stream cambie de URL o no esté siempre activo.
 > **Estado:** terminada y probada con voz real en un Echo (octubre 2026). Se quedó como
 > skill privada en modo desarrollo y **no se publicó**, porque la propietaria de la radio
 > desarrolló la suya. El repositorio queda como referencia y caso de estudio.
+>
+> **Actualización (noviembre 2026):** al acabar el plan gratuito de 6 meses de AWS, Amazon
+> cerró la cuenta y la Lambda desapareció. La skill se movió a un **Cloudflare Worker** como
+> endpoint HTTPS (carpeta `worker/`), gratis y sin AWS. El código de la Lambda se reutiliza tal cual.
 
 ## Qué puede aprovechar quien lo lea
 
@@ -29,7 +33,8 @@ skill-package/
 lambda/
   index.js                                # handler (CommonJS, sin dependencias)
   test/local-test.js                      # prueba local sin AWS
-deploy/build/index.mjs                    # el mismo handler en ESM, listo para pegar en Lambda
+worker/                                   # endpoint HTTPS en Cloudflare Workers (reutiliza lambda/index.js)
+deploy/build/index.mjs                    # el mismo handler en ESM, listo para pegar en Lambda (histórico)
 raspberry/abrir-puerta.sh                 # script de apoyo que se usó en pruebas (ya no hace falta)
 cloudflare-worker/worker.js               # intento de proxy que no funcionó (ver lecciones)
 PRUEBA-EMISION.md, PRUEBA-EN-FRIO.md      # protocolos de prueba con emisión real
@@ -80,6 +85,19 @@ Todo lo siguiente se verificó en la práctica, no es teoría.
   la prueba en frío (`PRUEBA-EN-FRIO.md`) confirmó que suena sin ella.
 - **Un proxy en Cloudflare Workers no sirvió** (`cloudflare-worker/worker.js`): el Worker
   salía por IPv6 y el proveedor autorizaba por IPv4.
+- **El plan gratuito de AWS caduca (6 meses) y cierra la cuenta.** Todas las Lambdas
+  desaparecieron a la vez y las skills dejaron de responder. Un Cloudflare Worker como
+  endpoint HTTPS de la skill (`worker/`) es gratis y no caduca. El mismo `lambda/index.js`
+  sirve en ambos sitios.
+- **Dos skills con el mismo nombre de invocación se pisan.** Tras crear la skill nueva, Alexa
+  seguía llamando a la vieja (con el endpoint muerto) y daba "La Skill que has pedido no ha
+  respondido correctamente". Antes de probar una skill nueva, pon la vieja en *Test → Off* o
+  bórrala. Si el endpoint no recibe ninguna petición (`wrangler tail`), es la señal.
+- **No leer la consola de errores equivocada.** El botón de registros de una skill alojada por
+  Alexa abre la región de EE. UU., pero una skill en español se atiende desde Europa
+  (Irlanda); y un grupo de registros inexistente significa "la función nunca se ejecutó".
+- **Node.js 16 no trae `fetch`.** `lambda/index.js` usa `fetch` si existe y, si no, el módulo
+  `https`, cargado de forma perezosa para que el bundle del Worker no lo arrastre.
 - **Formato del handler en Lambda:** con runtime Node.js moderno el archivo es `index.mjs`
   (ESM). Pegar CommonJS (`exports.handler`) da error. Por eso hay dos copias; para
   regenerar el `.mjs` desde `lambda/index.js`, quita `"use strict";`, cambia
@@ -96,12 +114,37 @@ Todo lo siguiente se verificó en la práctica, no es teoría.
   500), pero la skill solo es elegible tras rellenar *Privacy & Compliance*. El modelo de voz
   es solo `es-ES`: quien tenga el Echo en `es-MX` o `es-US` no la reconocería.
 
-## Despliegue manual
+## Despliegue
 
-No hay CI/CD ni ASK CLI configurado. Son los pasos a mano desde las consolas de AWS y de
-Alexa Developer.
+No hay CI/CD ni ASK CLI configurado. Son los pasos a mano.
 
-### 1. Lambda
+### Opción A (vigente): Cloudflare Worker
+
+1. En `worker/wrangler.toml` pon tu `SKILL_ID` (ver el comentario del archivo).
+2. Despliega (Node.js 18-20; la última versión de Wrangler exige Node 22):
+
+   ```bash
+   cd worker
+   npx wrangler@3.114.0 login     # pulsa "Allow" en el navegador en menos de 2 minutos
+   npx wrangler@3.114.0 deploy
+   ```
+
+   Imprime una dirección `https://<nombre>.<tu-subdominio>.workers.dev`.
+3. En la consola de Alexa: **Endpoint → HTTPS**, pega esa dirección en "Default Region" y elige
+   *"My development endpoint is a sub-domain of a domain that has a wildcard certificate from a
+   certificate authority"*. Guarda y reconstruye el modelo (**Build Skill**).
+4. En **Interfaces** activa **Audio Player** y, en **Test → Development**, prueba la frase.
+5. Para depurar: `npx wrangler@3.114.0 tail` muestra las peticiones en directo.
+
+El Worker solo acepta peticiones de tu skill (`SKILL_ID`) y de menos de 150 segundos. **No
+verifica la firma criptográfica de Alexa**: vale para una skill privada en desarrollo, pero
+habría que añadirlo antes de certificar o publicar.
+
+### Opción B (histórica): AWS Lambda
+
+Es lo que se usó hasta el cierre de la cuenta de AWS; solo tiene sentido si tienes una cuenta de pago.
+
+#### 1. Lambda
 
 1. AWS Console → Lambda → **Crear función**, runtime **Node.js** (el archivo se llama
    `index.mjs`). No hay dependencias nativas, la arquitectura da igual.
@@ -114,7 +157,7 @@ Alexa Developer.
 Si el editor web de la consola da problemas, sube un `.zip` con `index.mjs` desde
 **Actualizar → Actualizar desde un archivo .zip**; es más fiable.
 
-### 2. Skill en Alexa Developer Console
+#### 2. Skill en Alexa Developer Console
 
 1. https://developer.amazon.com/alexa/console/ask → **Create Skill** → modelo **Custom**,
    alojamiento **Provision your own**.
@@ -125,7 +168,7 @@ Si el editor web de la consola da problemas, sube un `.zip` con `index.mjs` desd
 6. `skill-package/skill.json` sirve de referencia para el manifiesto completo; sustituye el
    ARN de ejemplo por el real.
 
-### 3. Probar
+### Probar (con cualquiera de las dos opciones)
 
 - **Simulador** (pestaña Test, modo Development): `abre la guarida de loba`.
 - **Echo real:** aparece solo en la app de Alexa → Skills y Juegos → Tus Skills, si usas la
